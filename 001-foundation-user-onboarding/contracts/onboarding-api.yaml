@@ -1,0 +1,356 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Foundation & User Onboarding API
+  version: "1.0.0"
+  description: >
+    Authentication and onboarding endpoints for feature 001 (System Admin onboards a Clinic +
+    first Clinic Admin; Clinic Admins onboard Doctors, Patients, and additional Clinic Admins).
+    This contract is the source of truth and precedes implementation per Constitution Principle II.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      summary: Authenticate with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  role: { $ref: "#/components/schemas/Role" }
+                  clinicId: { type: string, format: uuid, nullable: true }
+        "401":
+          description: Invalid email or password
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /clinics:
+    post:
+      summary: Onboard a new Clinic together with its first Clinic Admin (System Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClinicOnboardingRequest" }
+      responses:
+        "201":
+          description: Clinic and first Clinic Admin created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClinicResponse" }
+        "400":
+          description: Validation failure (missing/invalid fields)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Email or Registered ID already in use
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not a System Admin
+    get:
+      summary: List all onboarded Clinics (System Admin only)
+      responses:
+        "200":
+          description: All clinics
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClinicResponse" }
+        "403":
+          description: Caller is not a System Admin
+
+  /clinics/{clinicId}/doctors:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    post:
+      summary: Onboard a Doctor into this Clinic (Clinic Admin only, own clinic)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DoctorOnboardingRequest" }
+      responses:
+        "201":
+          description: Doctor created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "400":
+          description: Validation failure
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Email already in use
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+    get:
+      summary: List Doctors belonging to this Clinic (Clinic Admin only, own clinic)
+      responses:
+        "200":
+          description: Doctors in this clinic
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/UserResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+  /clinics/{clinicId}/patients:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    post:
+      summary: >
+        Onboard a Patient into this Clinic (Clinic Admin only, own clinic). If a Patient with the
+        given email already exists, links the existing Patient to this Clinic instead of creating
+        a duplicate (FR-007, FR-008).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatientOnboardingRequest" }
+      responses:
+        "201":
+          description: New Patient created and linked to this Clinic
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "200":
+          description: Existing Patient (matched by email) linked to this Clinic
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "400":
+          description: Validation failure
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Email belongs to a non-Patient account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+    get:
+      summary: List Patients associated with this Clinic (Clinic Admin only, own clinic)
+      responses:
+        "200":
+          description: Patients in this clinic
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/UserResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+  /clinics/{clinicId}/clinic-admins:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    post:
+      summary: Onboard another Clinic Admin for this Clinic (Clinic Admin only, own clinic)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserOnboardingRequest" }
+      responses:
+        "201":
+          description: Clinic Admin created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "400":
+          description: Validation failure
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Email already in use
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+  /me/clinics:
+    get:
+      summary: List the Clinics the current authenticated Patient is associated with (FR-013)
+      responses:
+        "200":
+          description: Clinics this patient belongs to
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ClinicResponse" }
+        "403":
+          description: Caller is not a Patient
+
+  /me/password:
+    patch:
+      summary: Change the current authenticated user's own password (FR-021) - never mandatory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string }
+      responses:
+        "204":
+          description: Password changed
+        "400":
+          description: New password fails policy, or current password incorrect
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /users/{userId}/resend-welcome-email:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: >
+        Resend the welcome email (containing the system-generated password) for an account this
+        caller onboarded (FR-020a). Available to the System Admin for a Clinic Admin they created,
+        or a Clinic Admin for a Doctor/Patient/Clinic Admin in their own Clinic.
+      responses:
+        "202":
+          description: Resend triggered
+        "403":
+          description: Caller did not onboard this account
+        "404":
+          description: No such user
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  parameters:
+    ClinicId:
+      name: clinicId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    Role:
+      type: string
+      enum: [SYSTEM_ADMIN, CLINIC_ADMIN, DOCTOR, PATIENT]
+
+    Address:
+      type: object
+      required: [addressLine1, city, state, zip, country]
+      properties:
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
+        country: { type: string }
+
+    UserOnboardingRequest:
+      type: object
+      required: [firstName, lastName, email, dateOfBirth, address]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, format: email }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/Address" }
+
+    DoctorOnboardingRequest:
+      allOf:
+        - $ref: "#/components/schemas/UserOnboardingRequest"
+        - type: object
+          required: [specialty]
+          properties:
+            specialty: { type: string }
+
+    PatientOnboardingRequest:
+      $ref: "#/components/schemas/UserOnboardingRequest"
+
+    ClinicOnboardingRequest:
+      type: object
+      required: [name, address, registeredId, firstClinicAdmin]
+      properties:
+        name: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        registeredId: { type: string }
+        firstClinicAdmin: { $ref: "#/components/schemas/UserOnboardingRequest" }
+
+    UserResponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, format: email }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/Address" }
+        role: { $ref: "#/components/schemas/Role" }
+        clinicId: { type: string, format: uuid, nullable: true }
+        specialty: { type: string, nullable: true }
+
+    ClinicResponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        registeredId: { type: string }
+        firstClinicAdmin: { $ref: "#/components/schemas/UserResponse" }
+
+    ErrorResponse:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        status: { type: integer }
+        error: { type: string }
+        message: { type: string }
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }
