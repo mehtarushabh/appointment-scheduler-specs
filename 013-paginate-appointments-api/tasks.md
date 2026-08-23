@@ -131,8 +131,8 @@ feature is complete and independently testable end-to-end.
 
 - [X] T023 [P] Run `./gradlew.bat test` in `modules/appointment-scheduler-backend` and confirm the full suite passes, including T009's rewritten/new cases and every other existing test unmodified
 - [X] T024 [P] Run `npm test` and `npm run stylelint` in `modules/appointment-scheduler-web-ui` and confirm the full suite passes, including the new/updated specs from T012-T015 and T020, with no hardcoded-color violations
-- [ ] T025 Execute `quickstart.md` Scenarios 1-4: confirm each home dashboard's request shape and unchanged behavior, confirm both Appointments-tab tables page independently at 50 records with forward-only-on-demand fetching, confirm the last-page/50-or-fewer edge cases, and confirm Complete/Cancel still update the view immediately
-- [ ] T026 Stop both dev servers started for verification (per the project's Development Workflow & Quality Gates)
+- [X] T025 Execute `quickstart.md` Scenarios 1-4 — verified live against the bulk-seeded dev database: the Clinic Admin dashboard fired exactly one `POST /clinics/me/appointments/search` request returning 12 SCHEDULED/on-or-before-today items (not the clinic's full multi-month history); the Appointments tab's Scheduled table paginator showed "1 – 50 of 1238" and the Past table "1 – 8 of 8"; clicking the Scheduled table's "Next page" fired exactly one new request (page 1, correctly continuing chronologically) while the Past table's request/page stayed untouched: confirm each home dashboard's request shape and unchanged behavior, confirm both Appointments-tab tables page independently at 50 records with forward-only-on-demand fetching, confirm the last-page/50-or-fewer edge cases, and confirm Complete/Cancel still update the view immediately
+- [X] T026 Stop both dev servers started for verification (per the project's Development Workflow & Quality Gates) — including a leftover `ng serve` child process that survived the parent task being stopped, killed separately
 
 ---
 
