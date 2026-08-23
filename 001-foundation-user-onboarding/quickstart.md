@@ -16,10 +16,23 @@ defined in `contracts/onboarding-api.yaml` and the schema in `data-model.md`.
    and `spring.datasource.password` directly in
    `modules/appointment-scheduler-backend/src/main/resources/application.yml` (research.md #13).
 2. From `modules/appointment-scheduler-backend`, run the Spring Boot application via Gradle
-   (`./gradlew bootRun`); Flyway applies `V1__init_schema.sql` automatically on startup (`clinics`,
-   `users`, `clinic_patient_associations`).
+   (`./gradlew bootRun`); Flyway applies `V1__init_schema.sql` (`clinics`, `users`,
+   `clinic_patient_associations`) and then `V2__seed_default_system_admin.sql` automatically on
+   startup. `V2` *is* the "direct database operation" FR-002 requires for provisioning the one
+   System Admin account — it seeds exactly one, with these local dev/test credentials:
+   - email: `admin@appointmentscheduler.local`
+   - password: `ChangeMe123!`
+
+   These are checked-in defaults for local development only; do not reuse them anywhere the
+   database isn't strictly local/private.
 3. From `modules/appointment-scheduler-web-ui`, run `ng serve` to start the Angular SPA against the
    backend's base URL.
+
+## Scenario 0 — Log in as the seeded System Admin
+
+`POST /api/v1/auth/login` with the credentials above — **expect `200`** with a token and
+`role: SYSTEM_ADMIN`. Use this session for Scenario 1 below instead of provisioning a System Admin
+by hand.
 
 ## Scenario 1 — System Admin onboards a Clinic (User Story 1)
 

@@ -1,0 +1,147 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Edit Profile API delta
+  version: "1.11.0"
+  description: >
+    This feature's only backend contract change: a new endpoint pair, `GET`/`PATCH /me/profile`,
+    added to the "current user" namespace features 001/003/005 already established (`GET
+    /me/clinics`, `PATCH /me/password`, `GET /me`, `GET /me/appointments`). `GET /me`'s existing
+    response (`MeResponse`: firstName, lastName, clinicName) is unchanged — see research.md #1 for
+    why this feature's fuller, editable profile lives in its own endpoint instead of growing that
+    one. The per-role `doctorDetails`/`patientDetails` nested objects below are this feature's
+    concrete, twice-demonstrated extensibility mechanism (research.md #2, data-model.md): a future
+    role-specific field is added as a new sibling nested object, not a rework of this shape.
+    `doctorDetails.specialty` now lives in a new `doctor_details` table (moved off `users`,
+    research.md #3); `patientDetails` (insuranceName/groupId/memberId, all optional) lives in a new
+    `patient_details` table (research.md #4) — both brand new for this feature.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me/profile:
+    get:
+      summary: >
+        The current authenticated user's own full, editable profile (FR-002, FR-004, FR-013).
+        Distinct from GET /me, which stays minimal for the shell's title bar (research.md #1).
+      responses:
+        "200":
+          description: The caller's own editable profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "403":
+          description: No valid session (this codebase's established convention for a missing/invalid bearer token)
+
+    patch:
+      summary: >
+        Update the current authenticated user's own profile (FR-003, FR-004, FR-013). Never
+        accepts email (FR-006) or role/clinic association (FR-005) — those are not part of the
+        request body at all.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMyProfileRequest" }
+      responses:
+        "200":
+          description: The caller's own profile, after the update
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: >
+            Validation failure (FR-007) — e.g. a blank required field, or a Doctor caller omitting
+            doctorDetails.specialty (research.md #6). Uses this project's standard structured
+            error-response format.
+        "403":
+          description: No valid session
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    AddressDto:
+      type: object
+      description: The existing shared Address value object, unchanged (research.md #8).
+      required: [addressLine1, city, state, zip, country]
+      properties:
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
+        country: { type: string }
+
+    DoctorProfileDetails:
+      type: object
+      description: >
+        Doctor-only section of the profile (data-model.md). Present only when role == DOCTOR.
+        Backed by the new doctor_details table (research.md #3) — moved off users.specialty via a
+        two-step migration (create+backfill, then drop the old column).
+      required: [specialty]
+      properties:
+        specialty: { type: string }
+
+    PatientProfileDetails:
+      type: object
+      description: >
+        Patient-only section of the profile (data-model.md, FR-013). Present only when role ==
+        PATIENT. Backed by the new patient_details table (research.md #4) — brand new, no prior
+        data. A Patient may have no row at all if they've never saved any of these fields; in that
+        case all three properties are null.
+      properties:
+        insuranceName: { type: string, nullable: true }
+        groupId: { type: string, nullable: true }
+        memberId: { type: string, nullable: true }
+
+    MyProfileResponse:
+      type: object
+      required: [firstName, lastName, email, dateOfBirth, address]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email:
+          type: string
+          description: Read-only display of the account's login email (FR-006) — never accepted on write.
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        doctorDetails:
+          allOf: [{ $ref: "#/components/schemas/DoctorProfileDetails" }]
+          nullable: true
+          description: Present only for a caller with role DOCTOR; null for every other role.
+        patientDetails:
+          allOf: [{ $ref: "#/components/schemas/PatientProfileDetails" }]
+          nullable: true
+          description: >
+            Present only for a caller with role PATIENT; null for every other role. Its own three
+            properties may each individually be null even when this object is present (FR-013).
+
+    UpdateMyProfileRequest:
+      type: object
+      description: Mirrors MyProfileResponse minus the read-only email field.
+      required: [firstName, lastName, dateOfBirth, address]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        doctorDetails:
+          allOf: [{ $ref: "#/components/schemas/DoctorProfileDetails" }]
+          nullable: true
+          description: >
+            Required (specialty non-blank) when the caller's role is DOCTOR; ignored if present for
+            any other role (data-model.md Validation Rules, research.md #6).
+        patientDetails:
+          allOf: [{ $ref: "#/components/schemas/PatientProfileDetails" }]
+          nullable: true
+          description: >
+            Optional for a Patient caller (any/all of its three fields may be omitted or null);
+            ignored if present for any other role.

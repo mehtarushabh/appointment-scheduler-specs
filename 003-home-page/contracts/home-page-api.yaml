@@ -1,0 +1,59 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Home Page API delta
+  version: "1.1.0"
+  description: >
+    This feature's only backend contract change: one new endpoint, `GET /me`, added to the "current
+    user" namespace Feature 001 already established (`GET /me/clinics`, `PATCH /me/password`).
+    `POST /auth/login`'s response is unchanged from
+    `appointment-scheduler-specs/001-foundation-user-onboarding/contracts/onboarding-api.yaml`
+    (`token`, `role`, `clinicId`) — see research.md #1 for why the profile fields below live in
+    their own endpoint instead. Everything else the Home page needs (`GET /clinics` for the System
+    Admin's Registered Clinics table) is already fully specified by the 001 contract and is
+    unchanged here (research.md #2). This file documents only the delta, per Constitution
+    Principle II (contract before implementation); it is not a replacement for the 001 contract.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me:
+    get:
+      summary: >
+        The current authenticated user's own display profile (FR-002, FR-003). Alongside this
+        feature's existing `GET /me/clinics` and `PATCH /me/password` (Feature 001) under the same
+        "current user" namespace.
+      responses:
+        "200":
+          description: The caller's own profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeResponse" }
+        "403":
+          description: No valid session (this codebase's established convention for a missing/invalid bearer token — see 001's SecurityConfig)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    MeResponse:
+      type: object
+      description: >
+        Deliberately minimal and separate from POST /auth/login's response (research.md #1): only
+        the display fields the Home page's title bar needs today. firstName/lastName are derived
+        from the existing User row; clinicName is derived from a lookup of the User's existing
+        clinicId against the Clinic table. No new persisted data or migration is introduced.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        clinicName:
+          type: string
+          nullable: true
+          description: Null for SYSTEM_ADMIN and PATIENT; the user's Clinic's name for CLINIC_ADMIN and DOCTOR.

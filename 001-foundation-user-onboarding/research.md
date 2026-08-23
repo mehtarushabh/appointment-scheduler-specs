@@ -170,3 +170,17 @@ this stack — none require external NEEDS CLARIFICATION follow-up.
   approach — unnecessary for a single local developer database per the explicit instruction to
   keep them in the `.yml` file; can be revisited for the ECS deployment profile later without
   affecting local dev.
+
+## 14. Seeding the required System Admin account
+
+- **Decision**: A second Flyway migration, `V2__seed_default_system_admin.sql`, inserts exactly
+  one `SYSTEM_ADMIN` row (BCrypt-hashed password) immediately after `V1` creates the schema, so
+  the account exists the moment the database is set up — no separate manual step.
+- **Rationale**: Explicit project requirement ("when the db tables are created that user must also
+  be created"). FR-002 requires the System Admin to be provisioned by "a direct database
+  operation" rather than any application feature; a Flyway migration is exactly that — schema/data
+  setup, not a REST endpoint or business-logic path — so it satisfies FR-002 while also being the
+  one thing a developer needs for `quickstart.md` Scenario 0 (log in) to work without extra setup.
+- **Alternatives considered**: A separate seed script run manually and independently of Flyway —
+  rejected because the explicit ask was to tie account creation to schema creation itself, and a
+  second parallel provisioning path would be more moving parts for no benefit.

@@ -1,0 +1,475 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Clinic Hours, Doctor Availability & Appointment Scheduling API
+  version: "1.0.0"
+  description: >
+    All new backend endpoints for feature 007: Clinic Admin's clinic profile/working-hours editing,
+    Doctor leave management, Patient booking, and appointment cancellation/completion. Builds on
+    Feature 001's existing `/clinics`, `/clinics/{clinicId}/doctors`, `/me/clinics` endpoints
+    (unchanged, not repeated here) per Constitution Principle II — this file documents only the
+    delta, the same convention Feature 003's `home-page-api.yaml` established.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /clinics/{clinicId}:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    get:
+      summary: >
+        This Clinic's current profile (Clinic Admin only, own clinic) — needed so the "Clinic
+        settings" screen can show current name/address/Registered ID before any edit is made.
+      responses:
+        "200":
+          description: The clinic's current profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClinicResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+    patch:
+      summary: >
+        Edit this Clinic's name and/or address (Clinic Admin only, own clinic). The Registered ID is
+        never accepted by this request — it has no editable field at all (FR-003).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ClinicProfileUpdateRequest" }
+      responses:
+        "200":
+          description: Updated clinic
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClinicResponse" }
+        "400":
+          description: Validation failure
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+  /clinics/{clinicId}/working-hours:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    get:
+      summary: >
+        This Clinic's working-hours table, one entry per day of week. Available to this Clinic's
+        own Clinic Admin, or a Patient associated with this clinic (no PII in this response, so —
+        unlike the Doctor list, research.md #1 — the same minimal endpoint serves both callers;
+        needed so the Patient booking flow's calendar can grey out closed days, User Story 2).
+      responses:
+        "200":
+          description: All 7 day entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkingHoursEntry" }
+        "403":
+          description: Caller is neither this Clinic's Clinic Admin nor a Patient associated with it
+    put:
+      summary: >
+        Replace this Clinic's entire working-hours table (all 7 days submitted together, FR-004,
+        FR-007). Clinic Admin only, own clinic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkingHoursUpdateRequest" }
+      responses:
+        "200":
+          description: Updated working-hours table
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/WorkingHoursEntry" }
+        "400":
+          description: A working day's start time is not before its end time (FR-005), identifying the day
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+  /me/leaves:
+    get:
+      summary: >
+        The current authenticated Doctor's own leave entries, past and future together (FR-015) —
+        the frontend splits into the two required tables by comparing each entry's date to today.
+      responses:
+        "200":
+          description: This doctor's leave entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LeaveResponse" }
+        "403":
+          description: Caller is not a Doctor
+    post:
+      summary: >
+        Add a leave for the current authenticated Doctor (FR-011–FR-014). If the leave overlaps one
+        or more SCHEDULED appointments and `confirmCancelConflicts` is not `true`, nothing is
+        persisted and the conflicts are reported (409) for the caller to decide (research.md #7,
+        FR-028). Resubmitting the identical request with `confirmCancelConflicts: true` cancels
+        every conflicting appointment and creates the leave, atomically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LeaveRequest" }
+      responses:
+        "201":
+          description: Leave created (no conflicts, or conflicts explicitly confirmed for cancellation)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LeaveResponse" }
+        "400":
+          description: Invalid time range, or date in the past
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: >
+            Overlaps another leave already recorded for this doctor/date (identified in `message`),
+            OR overlaps one or more SCHEDULED appointments and `confirmCancelConflicts` was not
+            `true` (body is a LeaveConflictResponse instead of an ErrorResponse in this second case)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/ErrorResponse"
+                  - $ref: "#/components/schemas/LeaveConflictResponse"
+        "403":
+          description: Caller is not a Doctor
+
+  /clinics/{clinicId}/doctors/bookable:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    get:
+      summary: >
+        Minimal doctor list for the Patient booking flow (FR-018, research.md #1) — deliberately not
+        the fuller `GET /clinics/{clinicId}/doctors` (Feature 001), which stays Clinic-Admin-only.
+        Available to a Patient associated with this clinic, or this clinic's own Clinic Admin.
+      responses:
+        "200":
+          description: Doctors bookable at this clinic
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DoctorSummaryResponse" }
+        "403":
+          description: Caller is not associated with this clinic
+
+  /clinics/{clinicId}/doctors/{doctorId}/available-slots:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+      - name: doctorId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: date
+        in: query
+        required: true
+        schema: { type: string, format: date }
+      - name: durationMinutes
+        in: query
+        required: true
+        schema: { type: integer, enum: [30, 60] }
+    get:
+      summary: >
+        Bookable start times for this doctor, on this date, for this duration (FR-019,
+        research.md #2) — clinic hours minus this doctor's leave minus their other SCHEDULED
+        appointments that date. Available to a Patient associated with this clinic, or this
+        clinic's own Clinic Admin.
+      responses:
+        "200":
+          description: Available start times (may be empty)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AvailableSlotsResponse" }
+        "403":
+          description: Caller is not associated with this clinic
+
+  /appointments:
+    post:
+      summary: Book an appointment (Patient only, for themselves, at a clinic they belong to)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BookAppointmentRequest" }
+      responses:
+        "201":
+          description: Appointment created (SCHEDULED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentResponse" }
+        "400":
+          description: Validation failure (invalid duration, past date, etc.)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: >
+            The requested time is no longer available — outside clinic hours, inside the doctor's
+            leave, or overlapping another SCHEDULED appointment for that doctor (FR-020, SC-003)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller is not a Patient, or not associated with the requested clinic
+
+  /appointments/{appointmentId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/AppointmentId"
+    patch:
+      summary: >
+        Cancel a SCHEDULED appointment (Clinic Admin of its clinic, or the Doctor it belongs to —
+        FR-023). Sends the Patient a cancellation email (FR-024). A Patient may never call this
+        (FR-025).
+      responses:
+        "200":
+          description: Appointment is now CANCELLED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentResponse" }
+        "409":
+          description: Appointment is not currently SCHEDULED (FR-027)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller may not manage this appointment
+        "404":
+          description: No such appointment
+
+  /appointments/{appointmentId}/complete:
+    parameters:
+      - $ref: "#/components/parameters/AppointmentId"
+    patch:
+      summary: >
+        Mark a SCHEDULED appointment COMPLETED (Clinic Admin of its clinic, or the Doctor it belongs
+        to — FR-026).
+      responses:
+        "200":
+          description: Appointment is now COMPLETED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentResponse" }
+        "409":
+          description: Appointment is not currently SCHEDULED (FR-027)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: Caller may not manage this appointment
+        "404":
+          description: No such appointment
+
+  /me/appointments:
+    get:
+      summary: >
+        The current authenticated user's own appointments (FR-022 for a Patient; a Doctor's own
+        appointments as the basis for their "Appointments" view, User Story 4). Behavior branches on
+        the caller's role: a Patient sees appointments where they are the patient; a Doctor sees
+        appointments where they are the doctor. Any other role gets 403.
+      responses:
+        "200":
+          description: The caller's own appointments, any state
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AppointmentResponse" }
+        "403":
+          description: Caller is neither a Patient nor a Doctor
+
+  /clinics/{clinicId}/appointments:
+    parameters:
+      - $ref: "#/components/parameters/ClinicId"
+    get:
+      summary: Every appointment (any state) belonging to this Clinic (Clinic Admin only, own clinic — FR-029)
+      responses:
+        "200":
+          description: All of this clinic's appointments
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AppointmentResponse" }
+        "403":
+          description: Caller is not this Clinic's Clinic Admin
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  parameters:
+    ClinicId:
+      name: clinicId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AppointmentId:
+      name: appointmentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    Address:
+      type: object
+      required: [addressLine1, city, state, zip, country]
+      properties:
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
+        country: { type: string }
+
+    ClinicProfileUpdateRequest:
+      type: object
+      required: [name, address]
+      properties:
+        name: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+
+    ClinicResponse:
+      type: object
+      description: Unchanged shape from Feature 001's ClinicResponse.
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { $ref: "#/components/schemas/Address" }
+        registeredId: { type: string }
+
+    DayOfWeek:
+      type: string
+      enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+
+    WorkingHoursEntry:
+      type: object
+      required: [dayOfWeek, isOpen]
+      properties:
+        dayOfWeek: { $ref: "#/components/schemas/DayOfWeek" }
+        isOpen: { type: boolean }
+        startTime: { type: string, format: partial-time, nullable: true, example: "08:00" }
+        endTime: { type: string, format: partial-time, nullable: true, example: "17:00" }
+
+    WorkingHoursUpdateRequest:
+      type: object
+      required: [days]
+      properties:
+        days:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: "#/components/schemas/WorkingHoursEntry" }
+
+    LeaveRequest:
+      type: object
+      required: [date, fullDay]
+      properties:
+        date: { type: string, format: date }
+        fullDay: { type: boolean }
+        startTime: { type: string, format: partial-time, nullable: true, description: "Required and 30-minute-aligned when fullDay is false" }
+        endTime: { type: string, format: partial-time, nullable: true, description: "Required and 30-minute-aligned when fullDay is false" }
+        confirmCancelConflicts:
+          type: boolean
+          default: false
+          description: See research.md #7 — set true only on the resubmission after seeing a 409 LeaveConflictResponse.
+
+    LeaveResponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        fullDay: { type: boolean }
+        startTime: { type: string, format: partial-time, nullable: true }
+        endTime: { type: string, format: partial-time, nullable: true }
+
+    LeaveConflictResponse:
+      type: object
+      description: Returned instead of ErrorResponse when a leave attempt conflicts with SCHEDULED appointments and confirmCancelConflicts was not set (FR-028).
+      properties:
+        message: { type: string }
+        conflictingAppointments:
+          type: array
+          items: { $ref: "#/components/schemas/AppointmentResponse" }
+
+    DoctorSummaryResponse:
+      type: object
+      description: Deliberately minimal (research.md #1) — no address, date of birth, or email.
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        specialty: { type: string }
+
+    AvailableSlotsResponse:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        durationMinutes: { type: integer }
+        startTimes:
+          type: array
+          items: { type: string, format: partial-time }
+          description: Every bookable start time for the requested date/duration, ascending; empty if none.
+
+    BookAppointmentRequest:
+      type: object
+      required: [clinicId, doctorId, date, startTime, durationMinutes]
+      properties:
+        clinicId: { type: string, format: uuid }
+        doctorId: { type: string, format: uuid }
+        date: { type: string, format: date }
+        startTime: { type: string, format: partial-time }
+        durationMinutes: { type: integer, enum: [30, 60] }
+
+    AppointmentState:
+      type: string
+      enum: [SCHEDULED, CANCELLED, COMPLETED]
+
+    AppointmentResponse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        patientId: { type: string, format: uuid }
+        patientName: { type: string }
+        doctorId: { type: string, format: uuid }
+        doctorName: { type: string }
+        clinicId: { type: string, format: uuid }
+        clinicName: { type: string }
+        date: { type: string, format: date }
+        startTime: { type: string, format: partial-time }
+        durationMinutes: { type: integer }
+        state: { $ref: "#/components/schemas/AppointmentState" }
+
+    ErrorResponse:
+      type: object
+      description: Unchanged shape from Feature 001's ErrorResponse.
+      properties:
+        timestamp: { type: string, format: date-time }
+        status: { type: integer }
+        error: { type: string }
+        message: { type: string }
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              message: { type: string }

@@ -1,0 +1,144 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Paginate Appointments API delta
+  version: "1.13.0"
+  description: >
+    This feature's backend contract change: `GET /me/appointments` and `GET /clinics/me/appointments`
+    (feature 003/005) are replaced outright by `POST /me/appointments/search` and
+    `POST /clinics/me/appointments/search` (research.md #1) — a GET request body is non-standard,
+    and the caller now needs to send a criteria object plus a page/size, so the method changes to
+    POST with a `/search` suffix to stay unambiguous next to this app's existing `POST
+    /appointments` (booking, a genuine create). Every other endpoint on this controller (booking,
+    cancel, complete) is unchanged. The same `AppointmentSearchRequest`/`PageResponse` shapes serve
+    both endpoints and every current caller (home dashboards, the Appointments tab) — see
+    data-model.md for exactly which criteria values each caller sends.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me/appointments/search:
+    post:
+      summary: >
+        The caller's own appointments (Patient or Doctor) matching a criteria, one page at a time
+        (FR-001, FR-003, FR-004). Replaces GET /me/appointments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentSearchRequest" }
+      responses:
+        "200":
+          description: One page of the caller's own matching appointments
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentPageResponse" }
+        "400":
+          description: Invalid request (e.g. size out of range, page negative) — this project's standard structured error-response format
+        "403":
+          description: No valid session, or the caller is neither a Patient nor a Doctor
+
+  /clinics/me/appointments/search:
+    post:
+      summary: >
+        Every appointment in the caller's own clinic matching a criteria, one page at a time
+        (FR-001, FR-002, FR-004). Replaces GET /clinics/me/appointments. Clinic Admin only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentSearchRequest" }
+      responses:
+        "200":
+          description: One page of the caller's own clinic's matching appointments
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppointmentPageResponse" }
+        "400":
+          description: Invalid request
+        "403":
+          description: No valid session, or the caller is not a Clinic Admin
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    AppointmentCriteria:
+      type: object
+      description: >
+        Every field is optional/nullable — an absent field means "no restriction on this
+        dimension." Combined with (never widening) the caller's own scope: /me/appointments/search
+        only ever searches the caller's own appointments; /clinics/me/appointments/search only ever
+        searches the caller's own clinic's (data-model.md).
+      properties:
+        states:
+          type: array
+          nullable: true
+          items:
+            type: string
+            enum: [SCHEDULED, CANCELLED, COMPLETED]
+          description: Absent or empty = any state.
+        dateOnOrAfter:
+          type: string
+          format: date
+          nullable: true
+          description: Inclusive lower bound on the appointment's date.
+        dateOnOrBefore:
+          type: string
+          format: date
+          nullable: true
+          description: Inclusive upper bound on the appointment's date.
+
+    AppointmentSearchRequest:
+      type: object
+      required: [page, size]
+      properties:
+        criteria:
+          allOf: [{ $ref: "#/components/schemas/AppointmentCriteria" }]
+          nullable: true
+          description: Omitted entirely = no restriction at all beyond the caller's own scope.
+        page:
+          type: integer
+          minimum: 0
+          description: 0-indexed page number.
+        size:
+          type: integer
+          minimum: 1
+          description: >
+            Requested page size. Values above 100 are not rejected — the server silently clamps
+            them down to 100 (research.md #5); only a non-positive value is a validation error.
+
+    AppointmentResponse:
+      type: object
+      description: Unchanged from feature 007 — this feature only changes how appointments are requested, not this shape.
+      properties:
+        id: { type: string, format: uuid }
+        patientId: { type: string, format: uuid }
+        patientName: { type: string }
+        doctorId: { type: string, format: uuid }
+        doctorName: { type: string }
+        clinicId: { type: string, format: uuid }
+        clinicName: { type: string }
+        date: { type: string, format: date }
+        startTime: { type: string, format: partial-time }
+        durationMinutes: { type: integer }
+        state: { type: string, enum: [SCHEDULED, CANCELLED, COMPLETED] }
+
+    AppointmentPageResponse:
+      type: object
+      description: A generic paged-response shape (data-model.md) — this feature is its only current user, but nothing about it is Appointment-specific.
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AppointmentResponse" }
+        page: { type: integer, description: Echoes the requested page number. }
+        size: { type: integer, description: The page size actually used, after any server-side clamping. }
+        totalElements: { type: integer, format: int64, description: Total matching appointments across all pages, within the caller's scope. }
+        totalPages: { type: integer }
