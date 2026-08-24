@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Edit Profile Page Redesign API delta
+  version: "1.17.0"
+  description: >
+    This feature changes exactly one thing about the backend contract: `GET /me/profile`'s response
+    (`MyProfileResponse`) gains one new field, `sectionStatus`, so the frontend can show a
+    completion checkmark per section instead of only the existing aggregate `profileComplete`
+    (research.md #1, #2). No endpoint is added or removed; `PATCH /me/profile` and every other
+    endpoint on this profile (insurance, emergency-contact, clinical-history, consents) are
+    unchanged from Feature 016's `../016-patient-onboarding-profile/contracts/patient-profile-api.yaml`,
+    which remains the source of truth for every schema not redeclared below.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me/profile:
+    get:
+      summary: >
+        The current authenticated user's own full profile — unchanged in every respect except that
+        the response now also includes `sectionStatus` (Patient callers only; null otherwise).
+      responses:
+        "200":
+          description: The caller's own full profile, including the new per-section completion status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "403":
+          description: No valid session.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  schemas:
+    MyProfileResponse:
+      type: object
+      description: >
+        GET /me/profile's full shape (Feature 016), now with one added field: `sectionStatus`.
+        Every other field is unchanged from Feature 016's `MyProfileResponse` — see that feature's
+        contract for their definitions; they are not redeclared here.
+      required: [firstName, lastName, email, dateOfBirth, address, profileComplete]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address:
+          $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/AddressDto"
+        biologicalSex:
+          allOf:
+            - $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/BiologicalSex"
+          nullable: true
+        personalPhone: { type: string, nullable: true }
+        doctorDetails:
+          allOf:
+            - $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/DoctorProfileDetails"
+          nullable: true
+        insurance:
+          allOf:
+            - $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/InsuranceDetails"
+          nullable: true
+        emergencyContact:
+          allOf:
+            - $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/EmergencyContactDetails"
+          nullable: true
+        clinicalHistory:
+          allOf:
+            - $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/ClinicalHistoryDetails"
+          nullable: true
+        consentStatuses:
+          type: array
+          items:
+            $ref: "../../016-patient-onboarding-profile/contracts/patient-profile-api.yaml#/components/schemas/ConsentDocumentStatus"
+        profileComplete:
+          type: boolean
+          description: >
+            Unchanged (Feature 016 FR-019) — now computed as `sectionStatus.isFullyComplete()` for
+            a Patient rather than a second, separate completeness pass, but the value returned is
+            identical to before this feature (research.md #2).
+        sectionStatus:
+          allOf: [{ $ref: "#/components/schemas/SectionCompletionStatus" }]
+          nullable: true
+          description: >
+            NEW. Present only for a Patient caller (null for every other role, matching
+            `insurance`/`emergencyContact`/`clinicalHistory` above). Lets the redesigned Edit Profile
+            page show a completion indicator next to each section without re-deriving completeness
+            rules on the frontend (research.md #1, FR-005).
+
+    SectionCompletionStatus:
+      type: object
+      description: >
+        NEW (data-model.md "Derived concept: Section Completion Status"). Never accepted in a
+        request body — always server-computed, fresh on every read, same as `profileComplete`
+        already was (Feature 016 research.md #5).
+      required: [basicInformation, emergencyContact, insurance, clinicalHistory, consents]
+      properties:
+        basicInformation:
+          type: boolean
+          description: Section 1 complete, including Biological Sex/Personal Phone (Feature 016 FR-007).
+        emergencyContact:
+          type: boolean
+          description: Section 2 complete (Feature 016 FR-013).
+        insurance:
+          type: boolean
+          description: Section 3 complete (Feature 016 FR-014).
+        clinicalHistory:
+          type: boolean
+          description: Section 4 complete (Feature 016 FR-015).
+        consents:
+          type: boolean
+          description: Section 5 — every currently-required document accepted at its current version (Feature 016 FR-016/FR-017).

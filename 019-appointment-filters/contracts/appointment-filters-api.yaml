@@ -1,0 +1,105 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Appointment Filters API delta
+  version: "1.19.0"
+  description: >
+    This feature's backend contract change, on top of feature 013's `POST /me/appointments/search`
+    and `POST /clinics/me/appointments/search` (unchanged paths/methods): `AppointmentCriteria`
+    gains two new optional fields, `doctorIds` and `patientIds` (research.md #1). Three of the four
+    filter-option lists these two fields are populated from are served by existing, unchanged
+    endpoints (research.md #2/#3, not repeated here); this file documents only the one genuinely
+    new endpoint, `GET /me/doctors` (research.md #4).
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me/doctors:
+    get:
+      summary: >
+        The distinct doctors across every clinic the calling Patient is associated with — options
+        for the Patient-facing Doctor filter (FR-007). Patient only.
+      responses:
+        "200":
+          description: The calling Patient's doctors, across all their clinics, deduplicated
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DoctorSummaryResponse" }
+        "403":
+          description: No valid session, or the caller is not a Patient
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    DoctorSummaryResponse:
+      type: object
+      description: >
+        Unchanged from feature 007 (`AppointmentDtos.DoctorSummaryResponse`) — this feature is a
+        new caller of an existing shape, not a new DTO.
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        specialty: { type: string }
+
+    AppointmentCriteria:
+      type: object
+      description: >
+        Extends feature 013's `AppointmentCriteria` with two new optional fields. Every field
+        remains optional/nullable — absent means "no restriction on this dimension" — combined
+        with, never widening, the caller's own scope (data-model.md).
+      properties:
+        states:
+          type: array
+          nullable: true
+          items:
+            type: string
+            enum: [SCHEDULED, CANCELLED, COMPLETED]
+          description: Unchanged from feature 013. Absent or empty = any state ("All").
+        dateOnOrAfter:
+          type: string
+          format: date
+          nullable: true
+          description: Unchanged shape from feature 013. Frontend default becomes today.
+        dateOnOrBefore:
+          type: string
+          format: date
+          nullable: true
+          description: Unchanged shape from feature 013. Frontend default becomes today + 2 months.
+        doctorIds:
+          type: array
+          nullable: true
+          items: { type: string, format: uuid }
+          description: >
+            NEW. Absent or empty = no restriction. When present, only appointments with any of
+            these doctors are returned (FR-011). Only ever populated by a Clinic Admin or Patient
+            caller (FR-007/FR-008).
+        patientIds:
+          type: array
+          nullable: true
+          items: { type: string, format: uuid }
+          description: >
+            NEW. Absent or empty = no restriction. When present, only appointments with any of
+            these patients are returned (FR-012). Only ever populated by a Doctor or Clinic Admin
+            caller (FR-009/FR-010).
+
+    AppointmentSearchRequest:
+      type: object
+      description: Unchanged shape from feature 013 — only its nested AppointmentCriteria gains fields.
+      required: [page, size]
+      properties:
+        criteria:
+          allOf: [{ $ref: "#/components/schemas/AppointmentCriteria" }]
+          nullable: true
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1 }

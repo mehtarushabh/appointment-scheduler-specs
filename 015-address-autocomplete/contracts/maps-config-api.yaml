@@ -1,0 +1,49 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Address Autocomplete API delta
+  version: "1.0.0"
+  description: >
+    This feature's only backend contract change: one new endpoint, `GET /config/maps-api-key`,
+    letting the frontend fetch the Google Maps Platform API key it needs to load the Maps
+    JavaScript API and use the Places autocomplete/details services client-side (research.md
+    #1/#2), instead of the key being checked into the frontend's source or build. Every other part
+    of this feature — predictions, place details, the country dropdown — is a call from the
+    browser directly to Google, never to this app's own backend; there is no other new or changed
+    endpoint.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /config/maps-api-key:
+    get:
+      summary: >
+        The Google Maps Platform API key the frontend needs to load the Maps JavaScript API
+        (FR-004). Not user- or role-specific — every authenticated caller receives the same value.
+      responses:
+        "200":
+          description: The Maps API key to use client-side
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapsApiKeyResponse" }
+        "403":
+          description: No valid session (this codebase's established convention for a missing/invalid bearer token — see 001's SecurityConfig)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    MapsApiKeyResponse:
+      type: object
+      description: >
+        Deliberately minimal — just the one key value the frontend needs (research.md #1/#2). Not
+        persisted anywhere; sourced from this backend's own configuration.
+      properties:
+        apiKey: { type: string }

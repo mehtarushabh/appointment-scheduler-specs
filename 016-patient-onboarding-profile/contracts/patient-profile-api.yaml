@@ -1,0 +1,616 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Patient Onboarding & Profile Completion API delta
+  version: "1.16.0"
+  description: >
+    This feature's backend contract changes, in two groups. (1) Patient onboarding
+    (`onboarding-api.yaml`, Feature 001) becomes email-first: a new `GET
+    /clinics/me/patients/lookup` endpoint, and `POST /clinics/me/patients` now accepts the new,
+    narrower `PatientOnboardingRequest` instead of the shared `UserOnboardingRequest` (research.md
+    #11, #12) — Doctor/Clinic Admin onboarding are untouched. (2) The Patient profile
+    (`edit-profile-api.yaml`, Feature 011) grows from one endpoint pair into five sections: Section
+    1 gains Biological Sex/Personal Phone on the existing `PATCH /me/profile` (research.md #1);
+    Section 3 (Insurance) *moves off* that same endpoint onto its own `PATCH
+    /me/profile/insurance` (research.md #16) — a breaking change to an already-shipped contract,
+    made for consistency with Sections 2/4/5, each of which gets its own new endpoint; Section 5
+    gets an append-only `POST /me/profile/consents`, plus a standalone `GET
+    /consent-documents/{documentType}` for the actual document text (versioned Markdown files on
+    disk, never embedded in the API response for every profile read — research.md #7). `GET
+    /me/profile` returns every section in one combined read regardless of how writes are split. A
+    new `GET
+    /clinics/me/patients/{patientId}/profile` (Clinic Admin + Doctor, clinic-scoped) exposes the
+    same data read-only, per FR-024 — as its own purpose-built `PatientProfileView`, not a reuse of
+    `MyProfileResponse` (research.md #10).
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /clinics/me/patients/lookup:
+    get:
+      summary: >
+        Look up a Patient by email before onboarding (FR-001, FR-002, FR-006). Clinic Admin only.
+      parameters:
+        - name: email
+          in: query
+          required: true
+          schema: { type: string, format: email }
+      responses:
+        "200":
+          description: An existing Patient matches this email (FR-002) — their Section 1 info on file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "404":
+          description: No account at all matches this email — proceed to the new-patient form (FR-005).
+        "409":
+          description: >
+            This email belongs to an existing non-Patient account (Doctor/Clinic Admin/System
+            Admin) — rejected per existing cross-role email uniqueness (Feature 001 FR-009; FR-006).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: No valid session, or caller is not a Clinic Admin.
+
+  /clinics/me/patients:
+    post:
+      summary: >
+        Create or link a Patient to the caller's clinic (FR-001, FR-003, FR-004, FR-005). Request
+        shape changed from `UserOnboardingRequest` to `PatientOnboardingRequest` — only `email` is
+        always required (research.md #11).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatientOnboardingRequest" }
+      responses:
+        "201":
+          description: A new Patient was created and linked to this clinic.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "200":
+          description: An existing Patient (matched by email) was linked to this clinic — no duplicate created (FR-003).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "400":
+          description: >
+            Email matched no existing Patient, and firstName/lastName/dateOfBirth/address were not
+            all provided (FR-005) — this project's standard structured error-response format.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "409":
+          description: Email belongs to an existing non-Patient account (FR-006).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "403":
+          description: No valid session, or caller is not a Clinic Admin.
+
+  /clinics/me/patients/{patientId}/profile:
+    get:
+      summary: >
+        A Clinic Admin's or Doctor's read-only view of one of their clinic's patients' entire
+        profile (FR-024) — Section 1 through Section 5. Clinic-scoped: the caller's own clinic must
+        have an association with this patient (research.md #10).
+      parameters:
+        - name: patientId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The patient's full profile, read-only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientProfileView" }
+        "403":
+          description: No valid session, or the caller's clinic has no association with this patient.
+        "404":
+          description: No such patient.
+
+  /me/profile:
+    get:
+      summary: >
+        The current authenticated user's own full profile — every section in one combined read
+        (Section 1 including Biological Sex/Personal Phone, doctorDetails, insurance, emergency
+        contact, clinical history, consent status, and overall completion state). Distinct from
+        `GET /me`, which stays minimal for the shell's title bar (Feature 011 research.md #1).
+      responses:
+        "200":
+          description: The caller's own full profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "403":
+          description: No valid session.
+
+    patch:
+      summary: >
+        Update Section 1 (firstName/lastName/dateOfBirth/address/biologicalSex/personalPhone) and,
+        for a Doctor, `doctorDetails`. **No longer accepts `patientDetails`/insurance** — that moved
+        to its own endpoint below (research.md #16, a breaking change from Feature 011's shape).
+        Biological Sex/Personal Phone are accepted only for a Patient caller; ignored for any other
+        role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMyProfileRequest" }
+      responses:
+        "200":
+          description: The caller's own full profile, after the update.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: Validation failure — structured error-response format.
+        "403":
+          description: No valid session.
+
+  /me/profile/insurance:
+    patch:
+      summary: >
+        Update Section 3 (Insurance & Financial Responsibility). Patient only (FR-014). Replaces
+        the whole section on every save — not a field-by-field patch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInsuranceRequest" }
+      responses:
+        "200":
+          description: The caller's own full profile, after the update.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: Validation failure.
+        "403":
+          description: No valid session, or caller is not a Patient.
+
+  /me/profile/emergency-contact:
+    patch:
+      summary: Update Section 2 (Emergency Contact Information). Patient only (FR-013).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateEmergencyContactRequest" }
+      responses:
+        "200":
+          description: The caller's own full profile, after the update.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: Validation failure.
+        "403":
+          description: No valid session, or caller is not a Patient.
+
+  /me/profile/clinical-history:
+    patch:
+      summary: >
+        Update Section 4 (Clinical History & Health Intake). Patient only (FR-015). `medications`
+        and `allergies` are each replaced in bulk (research.md #15) — send the complete current
+        list, including entries that are unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateClinicalHistoryRequest" }
+      responses:
+        "200":
+          description: The caller's own full profile, after the update.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: Validation failure.
+        "403":
+          description: No valid session, or caller is not a Patient.
+
+  /me/profile/consents:
+    post:
+      summary: >
+        Accept one currently-required Section 5 document (FR-016, FR-017). Patient only. Creates a
+        new, immutable `ConsentRecord` — `documentVersion`, `ipAddress`, and `userAgent` are never
+        accepted from the request; the server determines the current version for `documentType` and
+        captures the caller's IP/User-Agent from the request itself (research.md #7, #9).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConsentAcceptanceRequest" }
+      responses:
+        "201":
+          description: The caller's own full profile, after recording the acceptance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+        "400":
+          description: Unknown `documentType`.
+        "403":
+          description: No valid session, or caller is not a Patient.
+
+  /consent-documents/{documentType}:
+    get:
+      summary: >
+        The full body text of one Section 5 document (FR-016), for viewing before acceptance.
+        Deliberately its own endpoint rather than inlined into `GET /me/profile` (research.md #7)
+        — most callers of that endpoint don't need either document's full text on every read.
+      parameters:
+        - name: documentType
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/ConsentDocumentType" }
+        - name: version
+          in: query
+          required: false
+          schema: { type: string }
+          description: >
+            Defaults to that document type's current version. An older version may still be
+            requested explicitly — its file is never deleted (research.md #7) — to show a Patient
+            what they actually agreed to under a since-superseded version.
+      responses:
+        "200":
+          description: The requested document's content.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConsentDocumentContent" }
+        "404":
+          description: Unknown documentType, or no file exists for the requested version.
+        "403":
+          description: No valid session.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    ErrorResponse:
+      type: object
+      description: This project's standard structured error-response format (Constitution Principle II).
+      properties:
+        status: { type: integer }
+        error: { type: string }
+        message: { type: string }
+
+    AddressDto:
+      type: object
+      description: The existing shared Address value object, unchanged.
+      required: [addressLine1, city, state, zip, country]
+      properties:
+        addressLine1: { type: string }
+        addressLine2: { type: string, nullable: true }
+        city: { type: string }
+        state: { type: string }
+        zip: { type: string }
+        country: { type: string }
+
+    BiologicalSex:
+      type: string
+      enum: [MALE, FEMALE, INTERSEX, PREFER_NOT_TO_SAY]
+
+    PolicyholderRelationship:
+      type: string
+      enum: [SELF, SPOUSE, CHILD]
+
+    EmergencyContactRelationship:
+      type: string
+      enum: [SPOUSAL, PARENT, SIBLING, FRIEND, GUARDIAN, OTHER]
+
+    AllergyCategory:
+      type: string
+      enum: [MEDICATION, FOOD, ENVIRONMENTAL, LATEX]
+
+    AllergySeverity:
+      type: string
+      enum: [MILD, MODERATE, SEVERE_ANAPHYLAXIS]
+
+    ConsentDocumentType:
+      type: string
+      enum: [CONSENT_TO_TREAT, NPP]
+
+    UserResponse:
+      type: object
+      description: Mirrors UserResponse in onboarding-api.yaml (Feature 001), now including biologicalSex/personalPhone.
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        role: { type: string }
+        clinicId: { type: string, format: uuid, nullable: true }
+        specialty: { type: string, nullable: true }
+        biologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+          description: Patient-only; null for every other role and for a Patient who hasn't supplied it yet (FR-007).
+        personalPhone: { type: string, nullable: true }
+
+    PatientOnboardingRequest:
+      type: object
+      description: >
+        FR-005, FR-007. Only email is unconditionally required; the rest are required together only
+        when no existing Patient matches the email (research.md #11) — enforced in PatientService,
+        not by annotation.
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        firstName: { type: string, nullable: true }
+        lastName: { type: string, nullable: true }
+        dateOfBirth: { type: string, format: date, nullable: true }
+        address:
+          allOf: [{ $ref: "#/components/schemas/AddressDto" }]
+          nullable: true
+
+    DoctorProfileDetails:
+      type: object
+      description: Unchanged from Feature 011. Present only when role == DOCTOR.
+      required: [specialty]
+      properties:
+        specialty: { type: string }
+
+    InsuranceDetails:
+      type: object
+      description: >
+        Section 3 (FR-014). Backed by the extended patient_details table (data-model.md,
+        research.md #2). Present only for a Patient caller; may be entirely absent if never saved.
+        All fields nullable at the wire level since a partial save is valid (FR-012); completeness
+        is evaluated separately (data-model.md "Derived concept").
+      properties:
+        insuranceName: { type: string, nullable: true }
+        memberId: { type: string, nullable: true }
+        groupId: { type: string, nullable: true }
+        hasNoGroupNumber:
+          type: boolean
+          description: True when the Patient has explicitly indicated their plan has no group number (FR-014, research.md #6).
+        policyholderName: { type: string, nullable: true }
+        policyholderRelationship:
+          allOf: [{ $ref: "#/components/schemas/PolicyholderRelationship" }]
+          nullable: true
+        policyholderDateOfBirth: { type: string, format: date, nullable: true }
+        policyholderBiologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+
+    EmergencyContactDetails:
+      type: object
+      description: Section 2 (FR-013). Present only for a Patient caller; may be absent if never saved.
+      properties:
+        contactFullName: { type: string, nullable: true }
+        relationship:
+          allOf: [{ $ref: "#/components/schemas/EmergencyContactRelationship" }]
+          nullable: true
+        primaryPhone: { type: string, nullable: true }
+        secondaryPhone: { type: string, nullable: true }
+
+    MedicationEntry:
+      type: object
+      description: One entry in Section 4's medications list (FR-015) — all three fields always present together.
+      required: [name, dosage, frequency]
+      properties:
+        name: { type: string }
+        dosage: { type: string }
+        frequency: { type: string }
+
+    AllergyEntry:
+      type: object
+      description: One entry in Section 4's allergies list (FR-015).
+      required: [category, description, severity]
+      properties:
+        category: { $ref: "#/components/schemas/AllergyCategory" }
+        description: { type: string }
+        severity: { $ref: "#/components/schemas/AllergySeverity" }
+
+    ClinicalHistoryDetails:
+      type: object
+      description: Section 4 (FR-015). Present only for a Patient caller; may be absent if never saved.
+      properties:
+        medications:
+          type: array
+          items: { $ref: "#/components/schemas/MedicationEntry" }
+        allergies:
+          type: array
+          items: { $ref: "#/components/schemas/AllergyEntry" }
+        medicationsReviewed:
+          type: boolean
+          description: True once the Patient has saved the medications list at least once, empty or not (research.md #6).
+        allergiesReviewed: { type: boolean }
+        personalMedicalHistory: { type: string, nullable: true }
+        familyMedicalHistory: { type: string, nullable: true }
+        preferredPharmacyName: { type: string, nullable: true }
+
+    ConsentDocumentStatus:
+      type: object
+      description: One currently-required Section 5 document's acceptance status for this Patient (FR-016, FR-019).
+      required: [documentType, title, currentVersion, accepted]
+      properties:
+        documentType: { $ref: "#/components/schemas/ConsentDocumentType" }
+        title: { type: string }
+        currentVersion: { type: string }
+        accepted:
+          type: boolean
+          description: True only if the Patient has a ConsentRecord for this documentType at the current version.
+        acceptedAt: { type: string, format: date-time, nullable: true }
+        acceptedVersion:
+          type: string
+          nullable: true
+          description: The version the Patient most recently accepted, if any — may be older than currentVersion (FR-021).
+
+    ConsentDocumentContent:
+      type: object
+      description: >
+        GET /consent-documents/{documentType}'s shape — full body text, read from a versioned
+        Markdown file under resources/consent-documents/ (research.md #7), returned as plain text
+        for the frontend to display as paragraphs (split on blank lines) — no markdown-rendering
+        dependency is introduced.
+      required: [documentType, version, title, bodyText]
+      properties:
+        documentType: { $ref: "#/components/schemas/ConsentDocumentType" }
+        version: { type: string }
+        title: { type: string }
+        bodyText: { type: string }
+
+    MyProfileResponse:
+      type: object
+      description: >
+        GET /me/profile's full shape — every section, one combined read (research.md #16), even
+        though writes are split across several endpoints below.
+      required: [firstName, lastName, email, dateOfBirth, address, profileComplete]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string, description: "Read-only (Feature 011 FR-006) — never accepted on write." }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+        personalPhone: { type: string, nullable: true }
+        doctorDetails:
+          allOf: [{ $ref: "#/components/schemas/DoctorProfileDetails" }]
+          nullable: true
+        insurance:
+          allOf: [{ $ref: "#/components/schemas/InsuranceDetails" }]
+          nullable: true
+          description: Present only for a Patient caller.
+        emergencyContact:
+          allOf: [{ $ref: "#/components/schemas/EmergencyContactDetails" }]
+          nullable: true
+        clinicalHistory:
+          allOf: [{ $ref: "#/components/schemas/ClinicalHistoryDetails" }]
+          nullable: true
+        consentStatuses:
+          type: array
+          items: { $ref: "#/components/schemas/ConsentDocumentStatus" }
+          description: Present only for a Patient caller; one entry per currently-required document (FR-016).
+        profileComplete:
+          type: boolean
+          description: >
+            FR-019. Always true for non-Patient roles (they have no Sections 2-5 to complete);
+            computed fresh on every read for a Patient (research.md #5) — never cached.
+
+    UpdateMyProfileRequest:
+      type: object
+      description: >
+        Section 1 + doctorDetails only (research.md #16) — no longer includes insurance (see
+        UpdateInsuranceRequest below).
+      required: [firstName, lastName, dateOfBirth, address]
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+          description: Accepted only for a Patient caller; ignored for any other role.
+        personalPhone: { type: string, nullable: true }
+        doctorDetails:
+          allOf: [{ $ref: "#/components/schemas/DoctorProfileDetails" }]
+          nullable: true
+          description: Required (specialty non-blank) when the caller's role is DOCTOR; ignored otherwise.
+
+    UpdateInsuranceRequest:
+      type: object
+      description: >
+        Whole-section replace (FR-014). Every field optional at the wire level — a partial save is
+        valid (FR-012); Section 3 is only counted complete once every FR-014-required field is
+        present (data-model.md).
+      properties:
+        insuranceName: { type: string, nullable: true }
+        memberId: { type: string, nullable: true }
+        groupId: { type: string, nullable: true }
+        hasNoGroupNumber: { type: boolean }
+        policyholderName: { type: string, nullable: true }
+        policyholderRelationship:
+          allOf: [{ $ref: "#/components/schemas/PolicyholderRelationship" }]
+          nullable: true
+        policyholderDateOfBirth: { type: string, format: date, nullable: true }
+        policyholderBiologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+
+    UpdateEmergencyContactRequest:
+      type: object
+      description: Whole-section replace (FR-013). Every field optional at the wire level (FR-012).
+      properties:
+        contactFullName: { type: string, nullable: true }
+        relationship:
+          allOf: [{ $ref: "#/components/schemas/EmergencyContactRelationship" }]
+          nullable: true
+        primaryPhone: { type: string, nullable: true }
+        secondaryPhone: { type: string, nullable: true }
+
+    UpdateClinicalHistoryRequest:
+      type: object
+      description: >
+        Whole-section replace, including bulk-replace of both lists (research.md #15). Sending this
+        endpoint at all — even with empty lists and blank narrative fields — is how a Patient
+        explicitly indicates "none"/reviews the section (research.md #6); `medicationsReviewed`/
+        `allergiesReviewed` are set true by the server as a side effect of this call, not accepted
+        as request fields.
+      properties:
+        medications:
+          type: array
+          items: { $ref: "#/components/schemas/MedicationEntry" }
+        allergies:
+          type: array
+          items: { $ref: "#/components/schemas/AllergyEntry" }
+        personalMedicalHistory: { type: string, nullable: true }
+        familyMedicalHistory: { type: string, nullable: true }
+        preferredPharmacyName: { type: string, nullable: true }
+
+    ConsentAcceptanceRequest:
+      type: object
+      description: FR-016, FR-017. documentVersion/ipAddress/userAgent are never client-supplied (research.md #7, #9).
+      required: [documentType, signatureText]
+      properties:
+        documentType: { $ref: "#/components/schemas/ConsentDocumentType" }
+        signatureText:
+          type: string
+          description: The Patient's typed full name (research.md #8).
+
+    PatientProfileView:
+      type: object
+      description: >
+        GET /clinics/me/patients/{patientId}/profile's shape (FR-024, research.md #10) — read-only,
+        clinic-staff-facing. Deliberately a separate type from MyProfileResponse (Constitution
+        Principle II) even though most fields overlap: this caller never edits, and is never shown
+        the editing patient's own "what's still outstanding" framing.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          allOf: [{ $ref: "#/components/schemas/BiologicalSex" }]
+          nullable: true
+        personalPhone: { type: string, nullable: true }
+        insurance:
+          allOf: [{ $ref: "#/components/schemas/InsuranceDetails" }]
+          nullable: true
+        emergencyContact:
+          allOf: [{ $ref: "#/components/schemas/EmergencyContactDetails" }]
+          nullable: true
+        clinicalHistory:
+          allOf: [{ $ref: "#/components/schemas/ClinicalHistoryDetails" }]
+          nullable: true
+        consentStatuses:
+          type: array
+          items: { $ref: "#/components/schemas/ConsentDocumentStatus" }
+        profileComplete: { type: boolean }
