@@ -1,0 +1,77 @@
+openapi: 3.0.3
+info:
+  title: Profile Photo Upload — API Delta
+  version: "1.0.0"
+  description: >
+    Delta against contracts/role-details-endpoints-api.yaml (feature 022) — MyProfileResponse
+    gains one field. Plus one brand-new endpoint. Every unlisted endpoint/schema is unchanged.
+paths:
+  /api/v1/me/profile-photo:
+    post:
+      summary: Upload (or replace) the current user's own profile photo
+      description: >
+        multipart/form-data, any logged-in role. Rejects a file over 40MB or one that does not
+        decode as a genuine JPEG/PNG (research.md #3), regardless of its declared content-type or
+        file name. Replacing an existing photo deletes the previous one (research.md #8).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required: [file]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadProfilePhotoResponse"
+        "400":
+          description: File exceeds 40MB, or is not a genuine JPEG/PNG image
+
+  /api/v1/me/profile:
+    get:
+      summary: Get the current user's Basic Information (unchanged path; response gains profilePhotoUrl)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyProfileResponse"
+
+components:
+  schemas:
+    UploadProfilePhotoResponse:
+      type: object
+      properties:
+        profilePhotoUrl:
+          type: string
+      required: [profilePhotoUrl]
+
+    MyProfileResponse:
+      type: object
+      description: Basic Information — every role. profilePhotoUrl is null until the user's first successful upload.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          type: string
+          nullable: true
+        profileComplete: { type: boolean }
+        profilePhotoUrl:
+          type: string
+          nullable: true
+      required: [firstName, lastName, email, dateOfBirth, address, profileComplete]
+
+    AddressDto:
+      type: object
+      description: Unchanged — see contracts/onboarding-api.yaml.

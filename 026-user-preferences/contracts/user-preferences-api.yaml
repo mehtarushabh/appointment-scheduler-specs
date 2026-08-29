@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: User Preferences — API Delta
+  version: "1.0.0"
+  description: >
+    New endpoint, additive to the existing API surface. Every unlisted endpoint/schema is
+    unchanged by this feature — in particular, MyProfileResponse (GET /me/profile) is deliberately
+    NOT touched (research.md #3, Constitution Principle II).
+paths:
+  /api/v1/me/preferences:
+    get:
+      summary: Get the current user's own preferences
+      description: >
+        defaultLandingPage is always a concrete, valid route path — "/home" when nothing has been
+        saved, or when the previously-saved value is no longer available to this caller's role
+        (research.md #5).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPreferencesResponse"
+    patch:
+      summary: Update the current user's own preferences (whole-section replace)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserPreferencesRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPreferencesResponse"
+        "400":
+          description: defaultLandingPage is not "/home" or one of the caller's own role's navigable paths
+
+components:
+  schemas:
+    UserPreferencesResponse:
+      type: object
+      properties:
+        defaultLandingPage:
+          type: string
+      required: [defaultLandingPage]
+
+    UpdateUserPreferencesRequest:
+      type: object
+      properties:
+        defaultLandingPage:
+          type: string
+      required: [defaultLandingPage]

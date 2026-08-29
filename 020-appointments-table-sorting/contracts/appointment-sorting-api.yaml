@@ -1,0 +1,90 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - Appointments Table Sorting API delta
+  version: "1.20.0"
+  description: >
+    This feature's backend contract change, on top of feature 013's `POST /me/appointments/search`
+    and `POST /clinics/me/appointments/search` (unchanged paths/methods) and feature 019's
+    `doctorIds`/`patientIds` criteria fields (unchanged): `AppointmentSearchRequest` gains two new
+    top-level optional fields, `sortBy` and `sortDirection` — siblings of `criteria`/`page`/`size`,
+    not part of the criteria object, since a sort is not a filter (data-model.md).
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /me/appointments/search:
+    post:
+      summary: >
+        Unchanged path/method from feature 013. The request body's `AppointmentSearchRequest` now
+        additionally accepts `sortBy`/`sortDirection` (FR-001 through FR-006).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentSearchRequest" }
+      responses:
+        "200":
+          description: One page of the caller's own matching appointments, ordered per the request's sort (or the existing default order if none was given)
+        "400":
+          description: Invalid request (e.g. size out of range, page negative) — this project's standard structured error-response format
+
+  /clinics/me/appointments/search:
+    post:
+      summary: Unchanged path/method from feature 013. Same `AppointmentSearchRequest` extension as above.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AppointmentSearchRequest" }
+      responses:
+        "200":
+          description: One page of the caller's own clinic's matching appointments, ordered per the request's sort
+        "400":
+          description: Invalid request
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: token
+
+  schemas:
+    AppointmentSearchRequest:
+      type: object
+      description: >
+        Extends feature 019's AppointmentSearchRequest with two new, independent, top-level
+        optional fields. `criteria`/`page`/`size` are unchanged from feature 013/019.
+      required: [page, size]
+      properties:
+        criteria:
+          description: Unchanged from feature 019 (states, dateOnOrAfter, dateOnOrBefore, doctorIds, patientIds) — not repeated here.
+          nullable: true
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1 }
+        sortBy:
+          allOf: [{ $ref: "#/components/schemas/AppointmentSortField" }]
+          nullable: true
+          description: >
+            NEW. Absent = the existing default order (date, then time, ascending — FR-010),
+            unchanged from feature 013. Present with no `sortDirection` = ascending.
+        sortDirection:
+          type: string
+          enum: [ASC, DESC]
+          nullable: true
+          description: >
+            NEW. Ignored when `sortBy` is absent. Never a third "unsorted" value — a client that
+            wants "no active sort" simply omits `sortBy` entirely (FR-003's two-state toggle has no
+            backend-visible third state either).
+
+    AppointmentSortField:
+      type: string
+      enum: [PATIENT_NAME, DOCTOR_NAME, DATE_TIME, STATUS]
+      description: >
+        One value per logical sort dimension shown in the table, not one per column — `DATE_TIME`
+        is deliberately the single value for both the Date and the Time column (FR-005); a client
+        sends `DATE_TIME` regardless of which of the two headers the user actually clicked.

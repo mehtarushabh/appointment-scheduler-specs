@@ -1,0 +1,75 @@
+openapi: 3.0.3
+info:
+  title: Doctor Professional Details — API Delta
+  version: "1.0.0"
+  description: >
+    Delta against contracts/role-details-endpoints-api.yaml (feature 022). Only the changed
+    schemas are listed — the path itself (GET/PATCH /api/v1/me/doctor-details) is unchanged, only
+    its request/response shape grows. Every unlisted endpoint/schema is unchanged by this feature.
+paths:
+  /api/v1/me/doctor-details:
+    get:
+      summary: Get the current Doctor's own details (unchanged path, richer response)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorDetailsResponse"
+        "400":
+          description: Caller is not a Doctor
+    patch:
+      summary: Update the current Doctor's own details (whole-section replace, unchanged path, richer request/response)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDoctorDetailsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorDetailsResponse"
+        "400":
+          description: Caller is not a Doctor, or a field failed format validation (malformed NPI Number, over-length Professional Bio/State License Number)
+
+components:
+  schemas:
+    DoctorDetailsResponse:
+      type: object
+      properties:
+        specialty: { type: string }
+        professionalBio:
+          type: string
+          nullable: true
+        npiNumber:
+          type: string
+          nullable: true
+          pattern: "^\\d{10}$"
+        stateLicenseNumber:
+          type: string
+          nullable: true
+      required: [specialty]
+
+    UpdateDoctorDetailsRequest:
+      type: object
+      description: Whole-section replace — every field is resent on every save, including the three optional ones (research.md #2).
+      properties:
+        specialty: { type: string }
+        professionalBio:
+          type: string
+          nullable: true
+          maxLength: 2000
+        npiNumber:
+          type: string
+          nullable: true
+          pattern: "^\\d{10}$"
+        stateLicenseNumber:
+          type: string
+          nullable: true
+          maxLength: 50
+      required: [specialty]

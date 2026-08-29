@@ -1,0 +1,197 @@
+openapi: 3.0.3
+info:
+  title: Appointment Scheduler - User Data Restructuring API delta
+  version: "1.21.0"
+  description: >
+    Backend restructuring — every request/response shape not listed here is unchanged. Four kinds
+    of change: (1) `UserResponse` loses `biologicalSex`/`personalPhone` (feature 021 research.md
+    #6); (2) two list endpoints narrow their response; (3) one new per-doctor detail endpoint is
+    added; (4) four endpoints move from `/me/profile/*` to `/me/patient-details/*`, plus one new
+    combined-read endpoint on the same new path.
+
+servers:
+  - url: /api/v1
+
+security:
+  - bearerAuth: []
+
+paths:
+  /clinics/me/doctors:
+    get:
+      summary: Clinic Admin's own clinic's doctors, for the Doctors table. Response narrows (feature 021).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/DoctorListResponse" } }
+
+  /clinics/me/doctors/{doctorId}/profile:
+    get:
+      summary: >
+        NEW. One doctor's full detail, for the Doctors table's expanded row — mirrors the existing
+        GET /clinics/me/patients/{patientId}/profile. Clinic Admin only, own clinic.
+      parameters:
+        - { name: doctorId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserResponse" }
+        "403": { description: Not this doctor's own Clinic Admin }
+        "404": { description: No such doctor at the caller's clinic }
+
+  /clinics/me/patients:
+    get:
+      summary: Clinic Admin's or Doctor's own clinic's patients, for the Patients table. Response narrows (feature 021).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PatientListResponse" } }
+
+  /me:
+    get:
+      summary: Unchanged. Now served by UserInfoController (renamed from MeController) — response shape is identical.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MeResponse" }
+
+  /me/profile:
+    get:
+      summary: Every role's own Section 1 + doctorDetails. Response narrows — Patient-only sections move to /me/patient-details.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+    patch:
+      summary: Unchanged request/response shape. biologicalSex/personalPhone now persist to patient_details, invisible to the caller.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProfileResponse" }
+
+  /me/patient-details:
+    get:
+      summary: NEW. Patient-only — insurance, emergency contact, clinical history, consent status, and profile completion in one combined read (the read side the four write endpoints below never had on their own).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientDetailsResponse" }
+        "403": { description: Caller is not a Patient }
+
+  /me/patient-details/insurance:
+    patch:
+      summary: Moved from PATCH /me/profile/insurance. Same request body; response is now PatientDetailsResponse.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientDetailsResponse" }
+
+  /me/patient-details/emergency-contact:
+    patch:
+      summary: Moved from PATCH /me/profile/emergency-contact. Same request body; response is now PatientDetailsResponse.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientDetailsResponse" }
+
+  /me/patient-details/clinical-history:
+    patch:
+      summary: Moved from PATCH /me/profile/clinical-history. Same request body; response is now PatientDetailsResponse.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientDetailsResponse" }
+
+  /me/patient-details/consents:
+    post:
+      summary: Moved from POST /me/profile/consents. Same request body; response is now PatientDetailsResponse.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientDetailsResponse" }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: token }
+
+  schemas:
+    MeResponse:
+      type: object
+      description: Unchanged from feature 003.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        clinicName: { type: string, nullable: true }
+
+    UserResponse:
+      type: object
+      description: >
+        CHANGED — biologicalSex/personalPhone removed (research.md #6). Every other field
+        unchanged from feature 001/011. Still used for onboarding responses and, new in this
+        feature, the per-doctor detail endpoint above.
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { type: object }
+        role: { type: string, enum: [SYSTEM_ADMIN, CLINIC_ADMIN, DOCTOR, PATIENT] }
+        clinicId: { type: string, format: uuid, nullable: true }
+        specialty: { type: string, nullable: true }
+
+    DoctorListResponse:
+      type: object
+      description: NEW. Row-displayed fields only for the Clinic Admin's Doctors table (data-model.md).
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        specialty: { type: string }
+
+    PatientListResponse:
+      type: object
+      description: NEW. Row-displayed fields only for the Clinic Admin's/Doctor's Patients table.
+      properties:
+        id: { type: string, format: uuid }
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+
+    MyProfileResponse:
+      type: object
+      description: CHANGED — narrows to Section 1 + doctorDetails only; every Patient-only field moves to PatientDetailsResponse.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { type: object }
+        biologicalSex: { type: string, nullable: true, description: "Patient only; stored on patient_details, still read/written here (Clarifications, FR-012)." }
+        personalPhone: { type: string, nullable: true }
+        doctorDetails: { type: object, nullable: true }
+
+    PatientDetailsResponse:
+      type: object
+      description: >
+        NEW — everything MyProfileResponse loses above. Field shapes for insurance/
+        emergencyContact/clinicalHistory/consentStatuses/sectionStatus are unchanged from today's
+        MyProfileResponse (feature 016/017), only regrouped under this new type.
+      properties:
+        insurance: { type: object, nullable: true }
+        emergencyContact: { type: object, nullable: true }
+        clinicalHistory: { type: object, nullable: true }
+        consentStatuses: { type: array, items: { type: object } }
+        profileComplete: { type: boolean }
+        sectionStatus: { type: object }

@@ -1,0 +1,208 @@
+openapi: 3.0.3
+info:
+  title: Role Details Endpoints — API Delta
+  version: "1.0.0"
+  description: >
+    Delta against contracts/patient-profile-api.yaml and
+    contracts/user-data-restructuring-api.yaml (feature 021). Only new/changed paths and schemas
+    are listed; every unlisted endpoint/schema is unchanged by this feature.
+paths:
+  /api/v1/me/profile:
+    get:
+      summary: Get the current user's Basic Information (now served by UserInfoController)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyProfileResponse"
+    patch:
+      summary: Update the current user's Basic Information
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMyProfileRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MyProfileResponse"
+
+  /api/v1/me/doctor-details:
+    get:
+      summary: Get the current Doctor's own details
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorDetailsResponse"
+        "400":
+          description: Caller is not a Doctor
+    patch:
+      summary: Update the current Doctor's own details (whole-section replace)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDoctorDetailsRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorDetailsResponse"
+        "400":
+          description: Caller is not a Doctor
+
+  /api/v1/me/clinic-admin-details:
+    get:
+      summary: Get the current Clinic Admin's own details (no fields exist yet)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClinicAdminDetailsResponse"
+        "400":
+          description: Caller is not a Clinic Admin
+
+  /api/v1/me/system-admin-details:
+    get:
+      summary: Get the current System Admin's own details (no fields exist yet)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemAdminDetailsResponse"
+        "400":
+          description: Caller is not a System Admin
+
+  /api/v1/me/patient-details/personal-phone:
+    patch:
+      summary: Update the current Patient's personal phone (whole-field replace)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePersonalPhoneRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PatientDetailsResponse"
+        "400":
+          description: Caller is not a Patient
+
+components:
+  schemas:
+    MyProfileResponse:
+      type: object
+      description: Basic Information — every role. profileComplete is true unconditionally for every non-Patient role.
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          $ref: "#/components/schemas/BiologicalSex"
+          nullable: true
+        profileComplete: { type: boolean }
+      required: [firstName, lastName, email, dateOfBirth, address, profileComplete]
+
+    UpdateMyProfileRequest:
+      type: object
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex:
+          $ref: "#/components/schemas/BiologicalSex"
+          nullable: true
+      required: [firstName, lastName, dateOfBirth, address]
+
+    DoctorDetailsResponse:
+      type: object
+      properties:
+        specialty: { type: string }
+      required: [specialty]
+
+    UpdateDoctorDetailsRequest:
+      type: object
+      properties:
+        specialty: { type: string }
+      required: [specialty]
+
+    ClinicAdminDetailsResponse:
+      type: object
+      description: Intentionally empty today — no Clinic-Admin-specific fields exist yet.
+      properties: {}
+
+    SystemAdminDetailsResponse:
+      type: object
+      description: Intentionally empty today — no System-Admin-specific fields exist yet.
+      properties: {}
+
+    UpdatePersonalPhoneRequest:
+      type: object
+      properties:
+        personalPhone:
+          type: string
+          nullable: true
+      required: [personalPhone]
+
+    PatientDetailsResponse:
+      type: object
+      description: Unchanged fields from feature 021, plus personalPhone.
+      properties:
+        personalPhone:
+          type: string
+          nullable: true
+
+    UserOnboardingRequest:
+      type: object
+      description: Shared onboarding request for a new Clinic Admin (both creation paths).
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        biologicalSex: { $ref: "#/components/schemas/BiologicalSex" }
+      required: [firstName, lastName, email, dateOfBirth, address, biologicalSex]
+
+    DoctorOnboardingRequest:
+      type: object
+      properties:
+        firstName: { type: string }
+        lastName: { type: string }
+        email: { type: string }
+        dateOfBirth: { type: string, format: date }
+        address: { $ref: "#/components/schemas/AddressDto" }
+        specialty: { type: string }
+        biologicalSex: { $ref: "#/components/schemas/BiologicalSex" }
+      required: [firstName, lastName, email, dateOfBirth, address, specialty, biologicalSex]
+
+    BiologicalSex:
+      type: string
+      enum: [MALE, FEMALE, INTERSEX, PREFER_NOT_TO_SAY]
+
+    AddressDto:
+      type: object
+      description: Unchanged — see contracts/onboarding-api.yaml.
